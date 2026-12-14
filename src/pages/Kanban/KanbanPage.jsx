@@ -8,7 +8,9 @@ import {
 import { useApp } from '../../context/AppContext';
 import { ODS_STATES, PRIORITY_BADGE } from '../../utils/constants';
 import { formatDate, getClienteNombre } from '../../utils/formatters';
+import { ODS_FORWARD_TRANSITIONS } from '../../utils/validators';
 import { Badge } from '../../components/common/Badge';
+import { Modal } from '../../components/modals/Modal';
 import './KanbanPage.css';
 
 const COLUMN_DOT_COLOR = {
@@ -28,6 +30,7 @@ export function KanbanPage() {
     clientes,
     vehiculos,
     usuarios,
+    cotizaciones,
     currentUser,
     changeOdsEstado,
   } = useApp();
@@ -35,6 +38,9 @@ export function KanbanPage() {
   const [search, setSearch] = useState('');
   const [draggedOdsId, setDraggedOdsId] = useState(null);
   const [dragOverCol, setDragOverCol] = useState(null);
+  const [rollbackModal, setRollbackModal] = useState(null);
+  const [rollbackReason, setRollbackReason] = useState('');
+  const [rollbackError, setRollbackError] = useState('');
 
   const visibleOds = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -53,6 +59,26 @@ export function KanbanPage() {
     });
   }, [ods, clientes, vehiculos, currentUser, search]);
 
+  const requestEstadoChange = (odsItem, targetEstado) => {
+    if (!odsItem || odsItem.estado === targetEstado) return;
+    const currentIdx = ODS_STATES.indexOf(odsItem.estado);
+    const targetIdx = ODS_STATES.indexOf(targetEstado);
+
+    if (
+      odsItem.estado !== 'Archivado' &&
+      targetIdx < currentIdx &&
+      currentIdx - targetIdx === 1 &&
+      currentUser?.rol === 'ADMINISTRADOR'
+    ) {
+      setRollbackModal({ odsObj: odsItem, targetEstado });
+      setRollbackReason('');
+      setRollbackError('');
+      return;
+    }
+
+    changeOdsEstado(odsItem.id, targetEstado);
+  };
+
   const handleDragStart = (e, odsId) => {
     setDraggedOdsId(odsId);
     e.dataTransfer.setData('text/plain', odsId);
@@ -63,10 +89,34 @@ export function KanbanPage() {
     e.preventDefault();
     const id = e.dataTransfer.getData('text/plain') || draggedOdsId;
     if (id) {
-      changeOdsEstado(id, targetEstado);
+      const item = ods.find((o) => o.id === id);
+      if (item) requestEstadoChange(item, targetEstado);
     }
     setDraggedOdsId(null);
     setDragOverCol(null);
+  };
+
+  const getNextSmartState = (odsItem) => {
+    const forward = ODS_FORWARD_TRANSITIONS[odsItem.estado] || [];
+    if (forward.length === 0) return null;
+    if (odsItem.estado === 'Aprobación') {
+      const approved = cotizaciones.some(
+        (c) => c.odsId === odsItem.id && c.estado === 'Aprobada'
+      );
+      return approved ? 'Reparación' : 'Repuestos';
+    }
+    return forward[0];
+  };
+
+  const getCardSelectableStates = (odsItem) => {
+    if (odsItem.estado === 'Archivado') return ['Archivado'];
+    const currentIdx = ODS_STATES.indexOf(odsItem.estado);
+    const forward = ODS_FORWARD_TRANSITIONS[odsItem.estado] || [];
+    const backward =
+      currentUser?.rol === 'ADMINISTRADOR' && currentIdx > 0
+        ? [ODS_STATES[currentIdx - 1]]
+        : [];
+    return Array.from(new Set([...backward, odsItem.estado, ...forward]));
   };
 
   return (
@@ -140,12 +190,18 @@ export function KanbanPage() {
                     const veh = vehiculos.find((v) => v.id === o.vehiculoId);
                     const tec = usuarios.find((u) => u.id === o.tecnicoId);
 
+                    const isArchived = o.estado === 'Archivado';
+                    const canRollback = currentUser?.rol === 'ADMINISTRADOR' && colIdx > 0 && !isArchived;
+                    const nextSmart = getNextSmartState(o);
+
                     return (
                       <div
                         key={o.id}
                         className="kanban-card"
-                        draggable
-                        onDragStart={(e) => handleDragStart(e, o.id)}
+                        draggable={!isArchived}
+                        onDragStart={(e) => {
+                          if (!isArchived) handleDragStart(e, o.id);
+                        }}
                         onDragEnd={() => {
                           setDraggedOdsId(null);
                           setDragOverCol(null);
@@ -176,9 +232,13 @@ export function KanbanPage() {
                             type="button"
                             className="icon-btn"
                             style={{ width: 26, height: 26 }}
-                            disabled={colIdx === 0}
-                            title="Retroceder etapa"
-                            onClick={() => changeOdsEstado(o.id, ODS_STATES[colIdx - 1])}
+                            disabled={!canRollback}
+                            title={
+                              canRollback
+                                ? 'Retroceso autorizado (Admin)'
+                                : 'Retroceso no autorizado'
+                            }
+                            onClick={() => requestEstadoChange(o, ODS_STATES[colIdx - 1])}
                           >
                             <ChevronLeft size={14} />
                           </button>
@@ -192,9 +252,10 @@ export function KanbanPage() {
                               minWidth: 0,
                             }}
                             value={o.estado}
-                            onChange={(e) => changeOdsEstado(o.id, e.target.value)}
+                            disabled={isArchived}
+                            onChange={(e) => requestEstadoChange(o, e.target.value)}
                           >
-                            {ODS_STATES.map((st) => (
+                            {getCardSelectableStates(o).map((st) => (
                               <option key={st} value={st}>
                                 {st}
                               </option>
@@ -205,9 +266,9 @@ export function KanbanPage() {
                             type="button"
                             className="icon-btn"
                             style={{ width: 26, height: 26 }}
-                            disabled={colIdx === ODS_STATES.length - 1}
-                            title="Avanzar etapa"
-                            onClick={() => changeOdsEstado(o.id, ODS_STATES[colIdx + 1])}
+                            disabled={!nextSmart}
+                            title={nextSmart ? `Avanzar a ${nextSmart}` : 'Sin etapa siguiente'}
+                            onClick={() => nextSmart && requestEstadoChange(o, nextSmart)}
                           >
                             <ChevronRight size={14} />
                           </button>
@@ -221,6 +282,59 @@ export function KanbanPage() {
           );
         })}
       </div>
+
+      <Modal
+        isOpen={Boolean(rollbackModal)}
+        onClose={() => setRollbackModal(null)}
+        title={`Autorizar retroceso — ${rollbackModal?.odsObj?.codigo || ''}`}
+        subtitle={
+          rollbackModal
+            ? `Retroceder de "${rollbackModal.odsObj.estado}" a "${rollbackModal.targetEstado}"`
+            : ''
+        }
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRollbackModal(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-warning"
+              onClick={() => {
+                if (!rollbackReason.trim() || rollbackReason.trim().length < 5) {
+                  setRollbackError('Ingrese un motivo de al menos 5 caracteres.');
+                  return;
+                }
+                const ok = changeOdsEstado(rollbackModal.odsObj.id, rollbackModal.targetEstado, {
+                  autorizadoRetroceso: true,
+                  motivoRetroceso: rollbackReason.trim(),
+                });
+                if (ok) setRollbackModal(null);
+              }}
+            >
+              Autorizar retroceso
+            </button>
+          </>
+        }
+      >
+        <div className="form-group">
+          <label className="form-label">
+            Motivo del retroceso autorizado <span className="required">*</span>
+          </label>
+          <textarea
+            rows={3}
+            className={`form-control ${rollbackError ? 'has-error' : ''}`}
+            placeholder="Explique por qué se regresa la orden a la etapa anterior..."
+            value={rollbackReason}
+            onChange={(e) => {
+              setRollbackReason(e.target.value);
+              setRollbackError('');
+            }}
+          />
+          {rollbackError && <span className="form-error">{rollbackError}</span>}
+        </div>
+      </Modal>
     </div>
   );
 }

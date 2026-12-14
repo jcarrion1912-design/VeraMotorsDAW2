@@ -355,14 +355,16 @@ export function DiagnosticosPage() {
                   </div>
 
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => openDiagModal(o)}
-                    >
-                      <Stethoscope size={14} />
-                      {diag ? 'Actualizar diagnóstico' : 'Registrar diagnóstico'}
-                    </button>
+                    {o.estado !== 'Archivado' && (
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openDiagModal(o)}
+                      >
+                        <Stethoscope size={14} />
+                        {diag ? 'Actualizar diagnóstico' : 'Registrar diagnóstico'}
+                      </button>
+                    )}
 
                     {o.estado === 'Diagnóstico' && diag && (
                       <button

@@ -4,12 +4,12 @@ import {
   AlertCircle,
   Calendar,
   CalendarClock,
+  ClipboardPlus,
   Edit2,
   List,
   Plus,
   Search,
   Trash2,
-  X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { CITA_STATE_BADGE, CITA_STATES } from '../../utils/constants';
@@ -18,6 +18,11 @@ import {
   getClienteNombre,
   getTodayISO,
 } from '../../utils/formatters';
+import {
+  CITA_TRANSITIONS,
+  getMaxCitaDateISO,
+  validateCitaData,
+} from '../../utils/validators';
 import { Badge } from '../../components/common/Badge';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Modal } from '../../components/modals/Modal';
@@ -32,36 +37,17 @@ const emptyForm = {
   estado: 'Pendiente',
 };
 
-const TRANSICIONES_CITA = {
-  Pendiente: ['Confirmada', 'Completada'],
-  Confirmada: ['Completada', 'Cancelada'],
-  Completada: [],
-  Cancelada: [],
-};
-
-const getMaxDateISO = () => {
-  const today = new Date();
-  const year = today.getFullYear();
-  const nextMonth = today.getMonth() + 1;
-  const lastDayNextMonth = new Date(year, nextMonth + 1, 0).getDate();
-  const day = Math.min(today.getDate(), lastDayNextMonth);
-  const maxDate = new Date(year, nextMonth, day);
-
-  const yyyy = maxDate.getFullYear();
-  const mm = String(maxDate.getMonth() + 1).padStart(2, '0');
-  const dd = String(maxDate.getDate()).padStart(2, '0');
-
-  return `${yyyy}-${mm}-${dd}`;
-};
-
 export function CitasPage() {
   const {
     citas,
     clientes,
     vehiculos,
+    ods,
     addCita,
     updateCita,
     deleteCita,
+    atenderCitaConOds,
+    notify,
   } = useApp();
 
   const [viewMode, setViewMode] = useState('tabla');
@@ -134,6 +120,10 @@ export function CitasPage() {
   };
 
   const openEdit = (cita) => {
+    if (cita.estado === 'Cancelada' || cita.estado === 'Atendida') {
+      notify(`No se puede editar una cita en estado ${cita.estado}.`, 'warning');
+      return;
+    }
     setEditingId(cita.id);
     setForm({
       clienteId: cita.clienteId,
@@ -159,9 +149,17 @@ export function CitasPage() {
   };
 
   const handleEstadoChange = (cita, nuevoEstado) => {
-    const estadosPermitidos = TRANSICIONES_CITA[cita.estado] || [];
+    const estadosPermitidos = CITA_TRANSITIONS[cita.estado] || [];
 
-    if (!estadosPermitidos.includes(nuevoEstado)) return;
+    if (!estadosPermitidos.includes(nuevoEstado)) {
+      notify(`Transición no permitida de ${cita.estado} a ${nuevoEstado}.`, 'error');
+      return;
+    }
+
+    if (nuevoEstado === 'Atendida' && cita.odsId) {
+      notify('Esta cita ya tiene una orden de servicio asociada.', 'warning');
+      return;
+    }
 
     setConfirmacionEstado({
       cita,
@@ -174,12 +172,18 @@ export function CitasPage() {
     if (!editingId) return;
 
     const citaOriginal = citas.find((c) => c.id === editingId);
-
     if (!citaOriginal) return;
 
-    const estadosPermitidos = TRANSICIONES_CITA[citaOriginal.estado] || [];
-
+    const estadosPermitidos = CITA_TRANSITIONS[citaOriginal.estado] || [];
     if (!estadosPermitidos.includes(nuevoEstado)) return;
+
+    if (nuevoEstado === 'Atendida' && !citaOriginal.odsId) {
+      notify(
+        'Para marcar como Atendida debe registrar una atención real usando el botón "Atender / Generar ODS".',
+        'warning'
+      );
+      return;
+    }
 
     setConfirmacionEstado({
       cita: citaOriginal,
@@ -194,7 +198,11 @@ export function CitasPage() {
     const { cita, nuevoEstado, origen } = confirmacionEstado;
 
     if (origen === 'tabla') {
-      updateCita(cita.id, { estado: nuevoEstado });
+      if (nuevoEstado === 'Atendida') {
+        atenderCitaConOds(cita.id);
+      } else {
+        updateCita(cita.id, { estado: nuevoEstado });
+      }
     } else {
       setForm((prev) => ({
         ...prev,
@@ -209,84 +217,21 @@ export function CitasPage() {
     setConfirmacionEstado(null);
   };
 
-  const validate = () => {
-    const next = {};
-    const hoy = getTodayISO();
-
-    if (!form.clienteId) next.clienteId = 'Seleccione un cliente.';
-    if (!form.vehiculoId) next.vehiculoId = 'Seleccione un vehículo del cliente.';
-    if (!form.fecha) {
-      next.fecha = 'Ingrese la fecha.';
-    } else if (form.fecha < hoy) {
-      next.fecha = 'No puede registrar una cita en una fecha anterior a hoy.';
-    } else if (form.fecha > getMaxDateISO()) {
-      next.fecha = 'Solo puede programar citas dentro del próximo mes.';
-    }
-
-    if (!form.hora) {
-      next.hora = 'Ingrese la hora.';
-    } else if (form.hora < '08:00' || form.hora > '17:00') {
-      next.hora = 'El horario disponible es de 8:00 a. m. a 5:00 p. m.';
-    }
-
-    if (!form.motivo.trim()) next.motivo = 'Ingrese el motivo de la cita.';
-
-    if (!form.estado || !CITA_STATES.includes(form.estado)) {
-      next.estado = 'Seleccione un estado válido para la cita.';
-    }
-
-    if (form.fecha && form.hora && form.hora >= '08:00' && form.hora <= '17:00') {
-      const citasMismoHorario = citas.filter(
-        (c) =>
-          c.id !== editingId &&
-          c.fecha === form.fecha &&
-          c.hora === form.hora &&
-          c.estado !== 'Cancelada'
-      );
-
-      if (citasMismoHorario.some((c) => c.clienteId === form.clienteId)) {
-        next.hora = 'Este cliente ya tiene una cita registrada en esa fecha y hora.';
-      } else if (citasMismoHorario.length >= 4) {
-        next.hora = 'Ese horario ya alcanzó el límite de 4 citas.';
-      }
-    }
-
-    if (editingId) {
-      const citaOriginal = citas.find((c) => c.id === editingId);
-
-      if (citaOriginal && form.estado !== citaOriginal.estado) {
-        const estadosPermitidos =
-          TRANSICIONES_CITA[citaOriginal.estado] || [];
-
-        if (!estadosPermitidos.includes(form.estado)) {
-          next.estado = 'No está permitido realizar esta transición de estado.';
-        }
-      }
-    }
-
-    setErrors(next);
-    return Object.keys(next).length === 0;
-  };
-
   const handleSave = (e) => {
     e.preventDefault();
-
-    if (!validate()) return;
-
-    const payload = {
-      ...form,
-      estado: editingId ? form.estado : 'Pendiente',
-      motivo: form.motivo.trim(),
-      observaciones: form.observaciones.trim(),
-    };
-
-    if (editingId) {
-      updateCita(editingId, payload);
-    } else {
-      addCita(payload);
+    const check = validateCitaData(form, citas, clientes, vehiculos, editingId);
+    if (!check.valid) {
+      setErrors(check.errors);
+      return;
     }
 
-    setFormOpen(false);
+    if (editingId) {
+      const ok = updateCita(editingId, check.normalized);
+      if (ok) setFormOpen(false);
+    } else {
+      const created = addCita(check.normalized);
+      if (created) setFormOpen(false);
+    }
   };
 
   const citaConfirmacion = confirmacionEstado?.cita;
@@ -390,7 +335,9 @@ export function CitasPage() {
                 {filtered.map((c) => {
                   const cli = clientes.find((x) => x.id === c.clienteId);
                   const veh = vehiculos.find((v) => v.id === c.vehiculoId);
-                  const estadosPermitidos = TRANSICIONES_CITA[c.estado] || [];
+                  const linkedOds = c.odsId ? ods.find((o) => o.id === c.odsId) : null;
+                  const estadosPermitidos = CITA_TRANSITIONS[c.estado] || [];
+                  const isTerminal = c.estado === 'Cancelada' || c.estado === 'Atendida';
 
                   return (
                     <tr key={c.id}>
@@ -449,6 +396,11 @@ export function CitasPage() {
                             {c.observaciones}
                           </div>
                         )}
+                        {linkedOds && (
+                          <div style={{ marginTop: 4 }}>
+                            <Badge variant="badge-green">{linkedOds.codigo}</Badge>
+                          </div>
+                        )}
                       </td>
 
                       <td>
@@ -477,10 +429,22 @@ export function CitasPage() {
 
                       <td>
                         <div className="table-actions">
+                          {c.estado === 'Confirmada' && !c.odsId && (
+                            <button
+                              type="button"
+                              className="icon-btn success"
+                              title="Atender cita y generar ODS"
+                              onClick={() => handleEstadoChange(c, 'Atendida')}
+                            >
+                              <ClipboardPlus size={15} />
+                            </button>
+                          )}
+
                           <button
                             type="button"
                             className="icon-btn"
-                            title="Editar cita"
+                            disabled={isTerminal}
+                            title={isTerminal ? `Cita ${c.estado}: no modificable` : 'Editar cita'}
                             onClick={() => openEdit(c)}
                           >
                             <Edit2 size={15} />
@@ -489,7 +453,8 @@ export function CitasPage() {
                           <button
                             type="button"
                             className="icon-btn danger"
-                            title="Eliminar cita"
+                            disabled={Boolean(c.odsId)}
+                            title={c.odsId ? 'Tiene una ODS generada' : 'Eliminar cita'}
                             onClick={() => deleteCita(c.id)}
                           >
                             <Trash2 size={15} />
@@ -699,7 +664,7 @@ export function CitasPage() {
               <input
                 type="date"
                 min={getTodayISO()}
-                max={getMaxDateISO()}
+                max={getMaxCitaDateISO()}
                 className={`form-control ${errors.fecha ? 'has-error' : ''}`}
                 value={form.fecha}
                 onChange={(e) =>
@@ -743,18 +708,18 @@ export function CitasPage() {
                   className={`form-control ${errors.estado ? 'has-error' : ''}`}
                   value={form.estado}
                   disabled={
-                    (TRANSICIONES_CITA[
+                    (CITA_TRANSITIONS[
                       citas.find((c) => c.id === editingId)?.estado
-                    ] || []).length === 0
+                    ] || []).filter((st) => st !== 'Atendida').length === 0
                   }
                   onChange={(e) => handleFormEstadoChange(e.target.value)}
                 >
                   <option value={form.estado}>{form.estado}</option>
 
-                  {(TRANSICIONES_CITA[
+                  {(CITA_TRANSITIONS[
                     citas.find((c) => c.id === editingId)?.estado
                   ] || [])
-                    .filter((st) => st !== form.estado)
+                    .filter((st) => st !== form.estado && st !== 'Atendida')
                     .map((st) => (
                       <option key={st} value={st}>
                         {st}
@@ -869,7 +834,9 @@ export function CitasPage() {
                     color: 'var(--text-muted)',
                   }}
                 >
-                  Esta acción actualizará el estado de la cita.
+                  {confirmacionEstado.nuevoEstado === 'Atendida'
+                    ? 'Al marcar la cita como Atendida se registrará la recepción física generando automáticamente una Orden de Servicio (ODS) del día actual.'
+                    : 'Esta acción actualizará el estado de la cita.'}
                 </p>
               </div>
             </div>

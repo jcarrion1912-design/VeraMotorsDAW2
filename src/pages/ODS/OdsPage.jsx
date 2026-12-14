@@ -22,6 +22,11 @@ import {
   getClienteNombre,
   getTodayISO,
 } from '../../utils/formatters';
+import {
+  calculateCotizacionTotals,
+  ODS_FORWARD_TRANSITIONS,
+  validateOdsCreateData,
+} from '../../utils/validators';
 import { Badge } from '../../components/common/Badge';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Pagination } from '../../components/common/Pagination';
@@ -75,6 +80,9 @@ export function OdsPage() {
   const [errors, setErrors] = useState({});
 
   const [assignForm, setAssignForm] = useState({ asesorId: '', tecnicoId: '' });
+  const [rollbackModal, setRollbackModal] = useState(null); // { odsObj, targetEstado }
+  const [rollbackReason, setRollbackReason] = useState('');
+  const [rollbackError, setRollbackError] = useState('');
 
   const clientVehiculos = useMemo(
     () => vehiculos.filter((v) => v.clienteId === form.clienteId),
@@ -146,29 +154,40 @@ export function OdsPage() {
     }));
   };
 
-  const validate = () => {
-    const next = {};
-    if (!form.clienteId) next.clienteId = 'Seleccione un cliente.';
-    if (!form.vehiculoId) next.vehiculoId = 'Seleccione un vehículo del cliente.';
-    if (form.kilometrajeIngreso === '' || Number(form.kilometrajeIngreso) < 0) {
-      next.kilometrajeIngreso = 'Ingrese un kilometraje válido.';
-    }
-    if (!form.motivoIngreso.trim()) next.motivoIngreso = 'Ingrese el motivo de ingreso.';
-    if (!form.fechaRecepcion) next.fechaRecepcion = 'Seleccione fecha de recepción.';
-    setErrors(next);
-    return Object.keys(next).length === 0;
-  };
-
   const handleCreateSubmit = (e) => {
     e.preventDefault();
-    if (!validate()) return;
-    addOds({
-      ...form,
-      kilometrajeIngreso: Number(form.kilometrajeIngreso),
-      motivoIngreso: form.motivoIngreso.trim(),
-      observaciones: form.observaciones.trim(),
-    });
-    setCreateOpen(false);
+    const check = validateOdsCreateData(form, clientes, vehiculos, getTodayISO());
+    if (!check.valid) {
+      setErrors(check.errors);
+      return;
+    }
+    const created = addOds(check.normalized);
+    if (created) setCreateOpen(false);
+  };
+
+  const handleEstadoSelectChange = (odsItem, targetEstado) => {
+    if (targetEstado === odsItem.estado) return;
+    const currentIdx = ODS_STATES.indexOf(odsItem.estado);
+    const targetIdx = ODS_STATES.indexOf(targetEstado);
+
+    if (targetIdx < currentIdx && currentUser?.rol === 'ADMINISTRADOR') {
+      setRollbackModal({ odsObj: odsItem, targetEstado });
+      setRollbackReason('');
+      setRollbackError('');
+      return;
+    }
+    changeOdsEstado(odsItem.id, targetEstado);
+  };
+
+  const getSelectableStates = (odsItem) => {
+    if (odsItem.estado === 'Archivado') return ['Archivado'];
+    const currentIdx = ODS_STATES.indexOf(odsItem.estado);
+    const forward = ODS_FORWARD_TRANSITIONS[odsItem.estado] || [];
+    const backward =
+      currentUser?.rol === 'ADMINISTRADOR' && currentIdx > 0
+        ? [ODS_STATES[currentIdx - 1]]
+        : [];
+    return Array.from(new Set([...backward, odsItem.estado, ...forward]));
   };
 
   const detailOds = useMemo(
@@ -182,15 +201,7 @@ export function OdsPage() {
   const detailTecnico = detailOds ? usuarios.find((u) => u.id === detailOds.tecnicoId) : null;
   const detailCots = detailOds ? cotizaciones.filter((c) => c.odsId === detailOds.id) : [];
 
-  const calcCotTotal = (cot) => {
-    const subServ = (cot.servicios || []).reduce((s, i) => s + i.cantidad * i.precioUnitario, 0);
-    const subRep = (cot.repuestos || []).reduce((s, i) => s + i.cantidad * i.precioUnitario, 0);
-    const sub = subServ + subRep;
-    const desc = sub * ((cot.descuentoPorcentaje || 0) / 100);
-    const base = sub - desc;
-    const imp = base * ((cot.impuestoPorcentaje || 0) / 100);
-    return base + imp;
-  };
+  const calcCotTotal = (cot) => calculateCotizacionTotals(cot).total;
 
   return (
     <div className="page-container">
@@ -314,9 +325,10 @@ export function OdsPage() {
                             className="form-control"
                             style={{ width: 'auto', padding: '4px 8px', fontSize: 12 }}
                             value={o.estado}
-                            onChange={(e) => changeOdsEstado(o.id, e.target.value)}
+                            disabled={o.estado === 'Archivado'}
+                            onChange={(e) => handleEstadoSelectChange(o, e.target.value)}
                           >
-                            {ODS_STATES.map((st) => (
+                            {getSelectableStates(o).map((st) => (
                               <option key={st} value={st}>
                                 {st}
                               </option>
@@ -333,7 +345,7 @@ export function OdsPage() {
                             >
                               <Eye size={16} />
                             </button>
-                            {canManageAssignments && (
+                            {canManageAssignments && o.estado !== 'Archivado' && (
                               <button
                                 type="button"
                                 className="icon-btn"
@@ -442,12 +454,16 @@ export function OdsPage() {
                 </label>
                 <input
                   type="date"
+                  min={getTodayISO()}
+                  max={getTodayISO()}
                   className={`form-control ${errors.fechaRecepcion ? 'has-error' : ''}`}
                   value={form.fechaRecepcion}
                   onChange={(e) => setForm({ ...form, fechaRecepcion: e.target.value })}
                 />
-                {errors.fechaRecepcion && (
+                {errors.fechaRecepcion ? (
                   <span className="form-error">{errors.fechaRecepcion}</span>
+                ) : (
+                  <span className="form-help">Solo recepción del día actual.</span>
                 )}
               </div>
 
@@ -457,6 +473,8 @@ export function OdsPage() {
                 </label>
                 <input
                   type="number"
+                  min="0"
+                  step="1"
                   className={`form-control ${errors.kilometrajeIngreso ? 'has-error' : ''}`}
                   value={form.kilometrajeIngreso}
                   onChange={(e) => setForm({ ...form, kilometrajeIngreso: e.target.value })}
@@ -647,9 +665,10 @@ export function OdsPage() {
                   className="form-control"
                   style={{ width: 'auto' }}
                   value={detailOds.estado}
-                  onChange={(e) => changeOdsEstado(detailOds.id, e.target.value)}
+                  disabled={detailOds.estado === 'Archivado'}
+                  onChange={(e) => handleEstadoSelectChange(detailOds, e.target.value)}
                 >
-                  {ODS_STATES.map((st) => (
+                  {getSelectableStates(detailOds).map((st) => (
                     <option key={st} value={st}>
                       {st}
                     </option>
@@ -798,6 +817,60 @@ export function OdsPage() {
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Authorized Rollback Modal (Admin only) */}
+      <Modal
+        isOpen={Boolean(rollbackModal)}
+        onClose={() => setRollbackModal(null)}
+        title={`Autorizar retroceso — ${rollbackModal?.odsObj?.codigo || ''}`}
+        subtitle={
+          rollbackModal
+            ? `Retroceder de "${rollbackModal.odsObj.estado}" a "${rollbackModal.targetEstado}"`
+            : ''
+        }
+        size="sm"
+        footer={
+          <>
+            <button type="button" className="btn btn-secondary" onClick={() => setRollbackModal(null)}>
+              Cancelar
+            </button>
+            <button
+              type="button"
+              className="btn btn-warning"
+              onClick={() => {
+                if (!rollbackReason.trim() || rollbackReason.trim().length < 5) {
+                  setRollbackError('Ingrese un motivo de al menos 5 caracteres para autorizar el retroceso.');
+                  return;
+                }
+                const ok = changeOdsEstado(rollbackModal.odsObj.id, rollbackModal.targetEstado, {
+                  autorizadoRetroceso: true,
+                  motivoRetroceso: rollbackReason.trim(),
+                });
+                if (ok) setRollbackModal(null);
+              }}
+            >
+              Autorizar retroceso
+            </button>
+          </>
+        }
+      >
+        <div className="form-group">
+          <label className="form-label">
+            Motivo del retroceso autorizado <span className="required">*</span>
+          </label>
+          <textarea
+            rows={3}
+            className={`form-control ${rollbackError ? 'has-error' : ''}`}
+            placeholder="Ej. Corrección técnica solicitada antes de entregar..."
+            value={rollbackReason}
+            onChange={(e) => {
+              setRollbackReason(e.target.value);
+              setRollbackError('');
+            }}
+          />
+          {rollbackError && <span className="form-error">{rollbackError}</span>}
+        </div>
       </Modal>
     </div>
   );

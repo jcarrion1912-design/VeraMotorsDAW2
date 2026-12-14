@@ -15,6 +15,10 @@ import {
 import { useApp } from '../../context/AppContext';
 import { COTIZACION_STATE_BADGE, COTIZACION_STATES } from '../../utils/constants';
 import { formatCurrency, formatDate, getClienteNombre } from '../../utils/formatters';
+import {
+  calculateCotizacionTotals,
+  validateCotizacionData,
+} from '../../utils/validators';
 import { Badge } from '../../components/common/Badge';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Modal } from '../../components/modals/Modal';
@@ -50,22 +54,7 @@ export function CotizacionesPage() {
   });
   const [errors, setErrors] = useState({});
 
-  const calcTotals = (cot) => {
-    const subServ = (cot.servicios || []).reduce(
-      (s, i) => s + Number(i.cantidad || 0) * Number(i.precioUnitario || 0),
-      0
-    );
-    const subRep = (cot.repuestos || []).reduce(
-      (s, i) => s + Number(i.cantidad || 0) * Number(i.precioUnitario || 0),
-      0
-    );
-    const subtotal = subServ + subRep;
-    const descuento = subtotal * (Number(cot.descuentoPorcentaje || 0) / 100);
-    const base = Math.max(0, subtotal - descuento);
-    const impuesto = base * (Number(cot.impuestoPorcentaje || 0) / 100);
-    const total = base + impuesto;
-    return { subServ, subRep, subtotal, descuento, base, impuesto, total };
-  };
+  const calcTotals = (cot) => calculateCotizacionTotals(cot);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -117,44 +106,26 @@ export function CotizacionesPage() {
 
   const handleSave = (e) => {
     e.preventDefault();
-    const next = {};
-    if (!form.odsId) next.odsId = 'Seleccione una ODS.';
-    const validServ = form.servicios.filter((s) => s.descripcion.trim());
-    if (validServ.length === 0 && form.repuestos.length === 0) {
-      next.items = 'Agregue al menos un servicio o un repuesto.';
-    }
-    if (Object.keys(next).length > 0) {
-      setErrors(next);
+    const check = validateCotizacionData(form, ods, productos);
+    if (!check.valid) {
+      setErrors(check.errors);
       return;
     }
 
-    const payload = {
-      ...form,
-      descuentoPorcentaje: Number(form.descuentoPorcentaje || 0),
-      impuestoPorcentaje: Number(form.impuestoPorcentaje || 0),
-      servicios: validServ.map((s) => ({
-        ...s,
-        cantidad: Number(s.cantidad || 1),
-        precioUnitario: Number(s.precioUnitario || 0),
-      })),
-      repuestos: form.repuestos
-        .filter((r) => r.productoId)
-        .map((r) => ({
-          ...r,
-          cantidad: Number(r.cantidad || 1),
-          precioUnitario: Number(r.precioUnitario || 0),
-        })),
-    };
-
     if (editingId) {
-      updateCotizacion(editingId, payload);
+      const ok = updateCotizacion(editingId, check.normalized);
+      if (ok) setFormOpen(false);
     } else {
-      addCotizacion(payload);
+      const created = addCotizacion(check.normalized);
+      if (created) setFormOpen(false);
     }
-    setFormOpen(false);
   };
 
-  const formTotals = calcTotals(form);
+  const formCheck = useMemo(
+    () => validateCotizacionData(form, ods, productos),
+    [form, ods, productos]
+  );
+  const formTotals = formCheck.totals;
   const detailCot = useMemo(
     () => cotizaciones.find((c) => c.id === detailCotId) || null,
     [cotizaciones, detailCotId]
@@ -463,27 +434,45 @@ export function CotizacionesPage() {
             </div>
 
             <div className="form-group">
-              <label className="form-label">Descuento (%)</label>
+              <label className="form-label">
+                Descuento (%) <span className="required">*</span>
+              </label>
               <input
                 type="number"
                 min="0"
                 max="100"
-                className="form-control"
+                step="0.01"
+                className={`form-control ${errors.descuentoPorcentaje ? 'has-error' : ''}`}
                 value={form.descuentoPorcentaje}
-                onChange={(e) => setForm({ ...form, descuentoPorcentaje: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, descuentoPorcentaje: e.target.value });
+                  setErrors((prev) => ({ ...prev, descuentoPorcentaje: '' }));
+                }}
               />
+              {errors.descuentoPorcentaje && (
+                <span className="form-error">{errors.descuentoPorcentaje}</span>
+              )}
             </div>
 
             <div className="form-group">
-              <label className="form-label">Impuesto configurable (%)</label>
+              <label className="form-label">
+                Impuesto configurable (%) <span className="required">*</span>
+              </label>
               <input
                 type="number"
                 min="0"
                 max="50"
-                className="form-control"
+                step="0.01"
+                className={`form-control ${errors.impuestoPorcentaje ? 'has-error' : ''}`}
                 value={form.impuestoPorcentaje}
-                onChange={(e) => setForm({ ...form, impuestoPorcentaje: e.target.value })}
+                onChange={(e) => {
+                  setForm({ ...form, impuestoPorcentaje: e.target.value });
+                  setErrors((prev) => ({ ...prev, impuestoPorcentaje: '' }));
+                }}
               />
+              {errors.impuestoPorcentaje && (
+                <span className="form-error">{errors.impuestoPorcentaje}</span>
+              )}
             </div>
           </div>
 
@@ -508,58 +497,71 @@ export function CotizacionesPage() {
               </button>
             </div>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              {form.servicios.map((srv, idx) => (
-                <div key={srv.id} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 120px 34px', gap: 8, alignItems: 'center' }}>
-                  <input
-                    type="text"
-                    className="form-control"
-                    placeholder="Descripción del servicio..."
-                    value={srv.descripcion}
-                    onChange={(e) => {
-                      const next = [...form.servicios];
-                      next[idx].descripcion = e.target.value;
-                      setForm({ ...form, servicios: next });
-                    }}
-                  />
-                  <input
-                    type="number"
-                    min="1"
-                    className="form-control"
-                    placeholder="Cant."
-                    value={srv.cantidad}
-                    onChange={(e) => {
-                      const next = [...form.servicios];
-                      next[idx].cantidad = e.target.value;
-                      setForm({ ...form, servicios: next });
-                    }}
-                  />
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    className="form-control"
-                    placeholder="Precio"
-                    value={srv.precioUnitario}
-                    onChange={(e) => {
-                      const next = [...form.servicios];
-                      next[idx].precioUnitario = e.target.value;
-                      setForm({ ...form, servicios: next });
-                    }}
-                  />
-                  <button
-                    type="button"
-                    className="icon-btn danger"
-                    onClick={() =>
-                      setForm((p) => ({
-                        ...p,
-                        servicios: p.servicios.filter((_, i) => i !== idx),
-                      }))
-                    }
-                  >
-                    <Trash2 size={14} />
-                  </button>
-                </div>
-              ))}
+              {form.servicios.map((srv, idx) => {
+                const rowErr = errors.servicioErrors?.[idx] || {};
+                return (
+                  <div key={srv.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px 120px 34px', gap: 8, alignItems: 'center' }}>
+                      <input
+                        type="text"
+                        className={`form-control ${rowErr.descripcion ? 'has-error' : ''}`}
+                        placeholder="Descripción del servicio..."
+                        value={srv.descripcion}
+                        onChange={(e) => {
+                          const next = [...form.servicios];
+                          next[idx].descripcion = e.target.value;
+                          setForm({ ...form, servicios: next });
+                        }}
+                      />
+                      <input
+                        type="number"
+                        min="1"
+                        step="1"
+                        className={`form-control ${rowErr.cantidad ? 'has-error' : ''}`}
+                        placeholder="Cant."
+                        value={srv.cantidad}
+                        onChange={(e) => {
+                          const next = [...form.servicios];
+                          next[idx].cantidad = e.target.value;
+                          setForm({ ...form, servicios: next });
+                        }}
+                      />
+                      <input
+                        type="number"
+                        min="0.01"
+                        step="0.01"
+                        className={`form-control ${rowErr.precioUnitario ? 'has-error' : ''}`}
+                        placeholder="Precio"
+                        value={srv.precioUnitario}
+                        onChange={(e) => {
+                          const next = [...form.servicios];
+                          next[idx].precioUnitario = e.target.value;
+                          setForm({ ...form, servicios: next });
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="icon-btn danger"
+                        onClick={() =>
+                          setForm((p) => ({
+                            ...p,
+                            servicios: p.servicios.filter((_, i) => i !== idx),
+                          }))
+                        }
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
+                    {(rowErr.descripcion || rowErr.cantidad || rowErr.precioUnitario) && (
+                      <span className="form-error">
+                        {[rowErr.descripcion, rowErr.cantidad, rowErr.precioUnitario]
+                          .filter(Boolean)
+                          .join(' • ')}
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -595,62 +597,75 @@ export function CotizacionesPage() {
               </div>
             ) : (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {form.repuestos.map((rep, idx) => (
-                  <div key={rep.id} style={{ display: 'grid', gridTemplateColumns: '1fr 90px 120px 34px', gap: 8, alignItems: 'center' }}>
-                    <select
-                      className="form-control"
-                      value={rep.productoId}
-                      onChange={(e) => {
-                        const prod = productos.find((p) => p.id === e.target.value);
-                        const next = [...form.repuestos];
-                        next[idx].productoId = e.target.value;
-                        next[idx].precioUnitario = prod?.precio || 0;
-                        setForm({ ...form, repuestos: next });
-                      }}
-                    >
-                      {productos.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.codigo} — {p.nombre} (Disp: {p.stockFisico - p.stockReservado})
-                        </option>
-                      ))}
-                    </select>
-                    <input
-                      type="number"
-                      min="1"
-                      className="form-control"
-                      value={rep.cantidad}
-                      onChange={(e) => {
-                        const next = [...form.repuestos];
-                        next[idx].cantidad = e.target.value;
-                        setForm({ ...form, repuestos: next });
-                      }}
-                    />
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      className="form-control"
-                      value={rep.precioUnitario}
-                      onChange={(e) => {
-                        const next = [...form.repuestos];
-                        next[idx].precioUnitario = e.target.value;
-                        setForm({ ...form, repuestos: next });
-                      }}
-                    />
-                    <button
-                      type="button"
-                      className="icon-btn danger"
-                      onClick={() =>
-                        setForm((p) => ({
-                          ...p,
-                          repuestos: p.repuestos.filter((_, i) => i !== idx),
-                        }))
-                      }
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </div>
-                ))}
+                {form.repuestos.map((rep, idx) => {
+                  const rowErr = errors.repuestoErrors?.[idx] || {};
+                  return (
+                    <div key={rep.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 90px 120px 34px', gap: 8, alignItems: 'center' }}>
+                        <select
+                          className={`form-control ${rowErr.productoId ? 'has-error' : ''}`}
+                          value={rep.productoId}
+                          onChange={(e) => {
+                            const prod = productos.find((p) => p.id === e.target.value);
+                            const next = [...form.repuestos];
+                            next[idx].productoId = e.target.value;
+                            next[idx].precioUnitario = prod?.precio || 0;
+                            setForm({ ...form, repuestos: next });
+                          }}
+                        >
+                          {productos.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.codigo} — {p.nombre} (Disp: {p.stockFisico - p.stockReservado})
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="number"
+                          min="1"
+                          step="1"
+                          className={`form-control ${rowErr.cantidad ? 'has-error' : ''}`}
+                          value={rep.cantidad}
+                          onChange={(e) => {
+                            const next = [...form.repuestos];
+                            next[idx].cantidad = e.target.value;
+                            setForm({ ...form, repuestos: next });
+                          }}
+                        />
+                        <input
+                          type="number"
+                          min="0.01"
+                          step="0.01"
+                          className={`form-control ${rowErr.precioUnitario ? 'has-error' : ''}`}
+                          value={rep.precioUnitario}
+                          onChange={(e) => {
+                            const next = [...form.repuestos];
+                            next[idx].precioUnitario = e.target.value;
+                            setForm({ ...form, repuestos: next });
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="icon-btn danger"
+                          onClick={() =>
+                            setForm((p) => ({
+                              ...p,
+                              repuestos: p.repuestos.filter((_, i) => i !== idx),
+                            }))
+                          }
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                      {(rowErr.productoId || rowErr.cantidad || rowErr.precioUnitario) && (
+                        <span className="form-error">
+                          {[rowErr.productoId, rowErr.cantidad, rowErr.precioUnitario]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
@@ -686,20 +701,38 @@ export function CotizacionesPage() {
               borderRadius: 10,
               padding: 14,
               display: 'flex',
-              justifyContent: 'flex-end',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+              flexWrap: 'wrap',
+              gap: 12,
             }}
           >
-            <div style={{ width: 280, display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13 }}>
+            <div style={{ fontSize: 12.5, color: 'var(--red-600)', maxWidth: 340 }}>
+              {(formCheck.errors.descuentoPorcentaje ||
+                formCheck.errors.impuestoPorcentaje ||
+                formCheck.errors.servicioErrors ||
+                formCheck.errors.repuestoErrors) &&
+                'Corrija los montos o porcentajes inválidos para calcular el presupuesto exacto.'}
+            </div>
+            <div style={{ width: 290, display: 'flex', flexDirection: 'column', gap: 5, fontSize: 13 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
                 <span style={{ color: 'var(--text-muted)' }}>Subtotal:</span>
                 <span>{formatCurrency(formTotals.subtotal)}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Descuento ({form.descuentoPorcentaje || 0}%):</span>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  Descuento ({formCheck.errors.descuentoPorcentaje ? 'inválido' : `${formCheck.normalized.descuentoPorcentaje}%`}):
+                </span>
                 <span>- {formatCurrency(formTotals.descuento)}</span>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-                <span style={{ color: 'var(--text-muted)' }}>Impuesto ({form.impuestoPorcentaje || 0}%):</span>
+                <span style={{ color: 'var(--text-muted)' }}>Base imponible:</span>
+                <span>{formatCurrency(formTotals.base)}</span>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                <span style={{ color: 'var(--text-muted)' }}>
+                  IGV ({formCheck.errors.impuestoPorcentaje ? 'inválido' : `${formCheck.normalized.impuestoPorcentaje}%`}):
+                </span>
                 <span>{formatCurrency(formTotals.impuesto)}</span>
               </div>
               <div

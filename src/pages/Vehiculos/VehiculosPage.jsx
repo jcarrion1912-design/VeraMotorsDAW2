@@ -3,17 +3,20 @@ import { Car, Edit2, Eye, Plus, Search, User } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { ODS_STATE_BADGE } from '../../utils/constants';
 import { formatDate, formatNumber, getClienteNombre } from '../../utils/formatters';
+import { validateVehiculoData } from '../../utils/validators';
 import { Badge } from '../../components/common/Badge';
 import { EmptyState } from '../../components/common/EmptyState';
 import { Pagination } from '../../components/common/Pagination';
 import { Modal } from '../../components/modals/Modal';
+
+const CURRENT_YEAR = new Date().getFullYear();
 
 const emptyForm = {
   clienteId: '',
   placa: '',
   marca: '',
   modelo: '',
-  año: new Date().getFullYear(),
+  año: CURRENT_YEAR,
   color: '',
   vin: '',
   kilometraje: '',
@@ -25,6 +28,7 @@ export function VehiculosPage() {
     clientes,
     ods,
     usuarios,
+    currentUser,
     addVehiculo,
     updateVehiculo,
   } = useApp();
@@ -38,6 +42,8 @@ export function VehiculosPage() {
   const [editingId, setEditingId] = useState(null);
   const [form, setForm] = useState(emptyForm);
   const [errors, setErrors] = useState({});
+  const [allowKmDecrease, setAllowKmDecrease] = useState(false);
+  const [justificacionKm, setJustificacionKm] = useState('');
 
   const [detailVehiculo, setDetailVehiculo] = useState(null);
 
@@ -73,6 +79,8 @@ export function VehiculosPage() {
       ...emptyForm,
       clienteId: clientes[0]?.id || '',
     });
+    setAllowKmDecrease(false);
+    setJustificacionKm('');
     setErrors({});
     setFormOpen(true);
   };
@@ -89,61 +97,36 @@ export function VehiculosPage() {
       vin: veh.vin || '',
       kilometraje: veh.kilometraje,
     });
+    setAllowKmDecrease(false);
+    setJustificacionKm('');
     setErrors({});
     setFormOpen(true);
   };
 
-  const validate = () => {
-    const next = {};
-    const placaRegex = /^[A-Z0-9]{3}-[A-Z0-9]{3}$/;
-    const placa = form.placa.trim().toUpperCase();
-    const vin = form.vin.trim().toUpperCase();
-    const vinRegex = /^[A-HJ-NPR-Z0-9]{17}$/;
-
-    if (!form.clienteId) next.clienteId = 'Seleccione un cliente propietario existente.';
-    if (!placa) {
-      next.placa = 'Ingrese la placa del vehículo.';
-    } else if (!placaRegex.test(placa)) {
-      next.placa = 'Formato inválido. Utilice el formato ABC-123.';
-    }
-    if (!form.marca.trim()) next.marca = 'Ingrese la marca.';
-    if (!form.modelo.trim()) next.modelo = 'Ingrese el modelo.';
-    if (!form.año || Number(form.año) < 1970 || Number(form.año) > 2030) {
-      next.año = 'Ingrese un año válido.';
-    }
-    if (form.kilometraje === '' || Number(form.kilometraje) < 0) {
-      next.kilometraje = 'Ingrese un kilometraje válido.';
-    }
-    if (vin && !vinRegex.test(vin)) {
-      next.vin = 'El VIN debe tener exactamente 17 caracteres alfanuméricos. No se permiten las letras I, O y Q.';
-    }
-    setErrors(next);
-    return Object.keys(next).length === 0;
-  };
-
   const handleSave = (e) => {
     e.preventDefault();
-    if (!validate()) return;
-
-    const payload = {
-      clienteId: form.clienteId,
-      placa: form.placa.trim().toUpperCase(),
-      marca: form.marca.trim(),
-      modelo: form.modelo.trim(),
-      año: Number(form.año),
-      color: form.color.trim() || 'No especificado',
-      vin: form.vin.trim().toUpperCase(),
-      kilometraje: Number(form.kilometraje),
-    };
+    const kmOptions = { allowKmDecrease, justificacionKm };
+    const check = validateVehiculoData(form, vehiculos, clientes, editingId, kmOptions);
+    if (!check.valid) {
+      setErrors(check.errors);
+      return;
+    }
 
     if (editingId) {
-      const ok = updateVehiculo(editingId, payload);
+      const ok = updateVehiculo(editingId, check.normalized, kmOptions);
       if (ok) setFormOpen(false);
     } else {
-      const created = addVehiculo(payload);
+      const created = addVehiculo(check.normalized);
       if (created) setFormOpen(false);
     }
   };
+
+  const editingVeh = editingId ? vehiculos.find((v) => v.id === editingId) : null;
+  const isKmLowerOnEdit =
+    Boolean(editingVeh) &&
+    form.kilometraje !== '' &&
+    /^\d+$/.test(String(form.kilometraje).trim()) &&
+    Number(form.kilometraje) < Number(editingVeh.kilometraje);
 
   const detailOwner = detailVehiculo
     ? clientes.find((c) => c.id === detailVehiculo.clienteId)
@@ -420,11 +403,21 @@ export function VehiculosPage() {
                 </label>
                 <input
                   type="number"
+                  min="2000"
+                  max={CURRENT_YEAR}
+                  step="1"
                   className={`form-control ${errors.año ? 'has-error' : ''}`}
                   value={form.año}
-                  onChange={(e) => setForm({ ...form, año: e.target.value })}
+                  onChange={(e) => {
+                    setForm({ ...form, año: e.target.value });
+                    setErrors((prev) => ({ ...prev, año: '' }));
+                  }}
                 />
-                {errors.año && <span className="form-error">{errors.año}</span>}
+                {errors.año ? (
+                  <span className="form-error">{errors.año}</span>
+                ) : (
+                  <span className="form-help">Desde 2000 hasta {CURRENT_YEAR}.</span>
+                )}
               </div>
 
               <div className="form-group">
@@ -444,13 +437,41 @@ export function VehiculosPage() {
                 </label>
                 <input
                   type="number"
+                  min="0"
+                  step="1"
                   className={`form-control ${errors.kilometraje ? 'has-error' : ''}`}
                   placeholder="45000"
                   value={form.kilometraje}
-                  onChange={(e) => setForm({ ...form, kilometraje: e.target.value })}
+                  onChange={(e) => {
+                    setForm({ ...form, kilometraje: e.target.value });
+                    setErrors((prev) => ({ ...prev, kilometraje: '' }));
+                  }}
                 />
                 {errors.kilometraje && <span className="form-error">{errors.kilometraje}</span>}
               </div>
+
+              {isKmLowerOnEdit && currentUser?.rol === 'ADMINISTRADOR' && (
+                <div className="form-group full" style={{ background: 'var(--orange-50)', padding: 10, borderRadius: 8, border: '1px solid #fed7aa' }}>
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={allowKmDecrease}
+                      onChange={(e) => setAllowKmDecrease(e.target.checked)}
+                    />
+                    Autorizar corrección de kilometraje inferior al registrado ({editingVeh.kilometraje} km)
+                  </label>
+                  {allowKmDecrease && (
+                    <input
+                      type="text"
+                      className="form-control"
+                      style={{ marginTop: 8 }}
+                      placeholder="Justificación de la corrección (mín. 5 caracteres)..."
+                      value={justificacionKm}
+                      onChange={(e) => setJustificacionKm(e.target.value)}
+                    />
+                  )}
+                </div>
+              )}
 
               <div className="form-group full">
                 <label className="form-label">Número VIN / Chasis</label>
@@ -461,18 +482,14 @@ export function VehiculosPage() {
                   value={form.vin}
                   maxLength={17}
                   onChange={(e) => {
-                    const vin = e.target.value
-                      .toUpperCase()
-                      .replace(/[^A-Z0-9]/g, '')
-                      .replace(/[IOQ]/g, '')
-                      .slice(0, 17);
-
+                    const vin = e.target.value.replace(/\s+/g, '').toUpperCase().slice(0, 17);
                     setForm({ ...form, vin });
+                    setErrors((prev) => ({ ...prev, vin: '' }));
                   }}
                 />
                 {errors.vin && <span className="form-error">{errors.vin}</span>}
                 <span className="form-help">
-                  Ingrese 17 caracteres. No se permiten las letras I, O y Q.
+                  Ingrese 17 caracteres únicos. No se permiten las letras I, O y Q.
                 </span>
               </div>
             </div>

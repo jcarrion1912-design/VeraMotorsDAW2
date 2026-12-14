@@ -15,6 +15,14 @@ import {
 } from '../data/initialData';
 import { getTodayISO, padCode } from '../utils/formatters';
 import { RECLAMO_NEXT_STATE } from '../utils/constants';
+import {
+  validateCitaData,
+  validateClienteData,
+  validateCotizacionData,
+  validateOdsCreateData,
+  validateOdsTransition,
+  validateVehiculoData,
+} from '../utils/validators';
 
 const AppContext = createContext(null);
 
@@ -228,25 +236,41 @@ export function AppProvider({ children }) {
   // CLIENTES CRUD
   const addCliente = useCallback(
     (data) => {
+      const check = validateClienteData(data, state.clientes, null);
+      if (!check.valid) {
+        const firstErr = Object.values(check.errors)[0];
+        notify(firstErr, 'error');
+        return null;
+      }
       const nuevo = {
-        ...data,
+        ...check.normalized,
         id: makeId('cli'),
         fechaRegistro: getTodayISO(),
       };
       dispatch({ type: 'ADD_CLIENTE', payload: nuevo });
-      pushActividad('Cliente', `Nuevo cliente registrado (${data.tipoPersona === 'Persona jurídica' ? data.razonSocial : `${data.nombres} ${data.apellidos}`})`);
+      pushActividad(
+        'Cliente',
+        `Nuevo cliente registrado (${nuevo.tipoPersona === 'Persona jurídica' ? nuevo.razonSocial : `${nuevo.nombres} ${nuevo.apellidos}`})`
+      );
       notify('Cliente registrado correctamente.');
       return nuevo;
     },
-    [notify, pushActividad]
+    [state.clientes, notify, pushActividad]
   );
 
   const updateCliente = useCallback(
     (id, data) => {
-      dispatch({ type: 'UPDATE_CLIENTE', payload: { id, ...data } });
+      const check = validateClienteData(data, state.clientes, id);
+      if (!check.valid) {
+        const firstErr = Object.values(check.errors)[0];
+        notify(firstErr, 'error');
+        return false;
+      }
+      dispatch({ type: 'UPDATE_CLIENTE', payload: { id, ...check.normalized } });
       notify('Datos del cliente actualizados.');
+      return true;
     },
-    [notify]
+    [state.clientes, notify]
   );
 
   const deleteCliente = useCallback(
@@ -268,79 +292,134 @@ export function AppProvider({ children }) {
   // VEHICULOS CRUD
   const addVehiculo = useCallback(
     (data) => {
-      const placaNorm = data.placa.trim().toUpperCase();
-      if (state.vehiculos.some((v) => v.placa.toUpperCase() === placaNorm)) {
-        notify(`Ya existe un vehículo registrado con la placa ${placaNorm}.`, 'error');
+      const check = validateVehiculoData(data, state.vehiculos, state.clientes, null);
+      if (!check.valid) {
+        const firstErr = Object.values(check.errors)[0];
+        notify(firstErr, 'error');
         return null;
       }
-      const vinNorm = (data.vin || '').trim().toUpperCase();
-      if (
-        vinNorm &&
-        state.vehiculos.some((v) => (v.vin || '').trim().toUpperCase() === vinNorm)
-      ) {
-        notify(`Ya existe un vehículo registrado con el VIN / Chasis ${vinNorm}.`, 'error');
-        return null;
-      }
-      const nuevo = { ...data, placa: placaNorm, vin: vinNorm, id: makeId('veh') };
+      const nuevo = { ...check.normalized, id: makeId('veh') };
       dispatch({ type: 'ADD_VEHICULO', payload: nuevo });
-      pushActividad('Vehículo', `Vehículo ${data.marca} ${data.modelo} (${placaNorm}) registrado`);
+      pushActividad(
+        'Vehículo',
+        `Vehículo ${nuevo.marca} ${nuevo.modelo} (${nuevo.placa}) registrado`
+      );
       notify('Vehículo registrado correctamente.');
       return nuevo;
     },
-    [state.vehiculos, notify, pushActividad]
+    [state.vehiculos, state.clientes, notify, pushActividad]
   );
 
   const updateVehiculo = useCallback(
-    (id, data) => {
-      const placaNorm = data.placa.trim().toUpperCase();
-      if (state.vehiculos.some((v) => v.id !== id && v.placa.toUpperCase() === placaNorm)) {
-        notify(`Otra unidad ya utiliza la placa ${placaNorm}.`, 'error');
+    (id, data, options = {}) => {
+      const check = validateVehiculoData(data, state.vehiculos, state.clientes, id, options);
+      if (!check.valid) {
+        const firstErr = Object.values(check.errors)[0];
+        notify(firstErr, 'error');
         return false;
       }
-      dispatch({ type: 'UPDATE_VEHICULO', payload: { id, ...data, placa: placaNorm } });
+      dispatch({ type: 'UPDATE_VEHICULO', payload: { id, ...check.normalized } });
+      if (options.allowKmDecrease && options.justificacionKm) {
+        pushActividad(
+          'Vehículo',
+          `Corrección justificada de kilometraje en ${check.normalized.placa}: ${options.justificacionKm}`
+        );
+      }
       notify('Vehículo actualizado correctamente.');
       return true;
     },
-    [state.vehiculos, notify]
+    [state.vehiculos, state.clientes, notify, pushActividad]
   );
 
   // CITAS CRUD
   const addCita = useCallback(
     (data) => {
-      const nueva = { ...data, id: makeId('cit') };
+      const check = validateCitaData(
+        { ...data, estado: 'Pendiente' },
+        state.citas,
+        state.clientes,
+        state.vehiculos,
+        null
+      );
+      if (!check.valid) {
+        const firstErr = Object.values(check.errors)[0];
+        notify(firstErr, 'error');
+        return null;
+      }
+      const nueva = { ...check.normalized, id: makeId('cit'), odsId: null };
       dispatch({ type: 'ADD_CITA', payload: nueva });
-      pushActividad('Cita', `Cita programada para el ${data.fecha} a las ${data.hora}`);
+      pushActividad('Cita', `Cita programada para el ${nueva.fecha} a las ${nueva.hora}`);
       notify('Cita programada correctamente.');
       return nueva;
     },
-    [notify, pushActividad]
+    [state.citas, state.clientes, state.vehiculos, notify, pushActividad]
   );
 
   const updateCita = useCallback(
-    (id, data) => {
-      dispatch({ type: 'UPDATE_CITA', payload: { id, ...data } });
-      notify('Cita actualizada.');
+    (id, data, options = {}) => {
+      const existing = state.citas.find((c) => c.id === id);
+      if (!existing) {
+        notify('La cita no existe.', 'error');
+        return false;
+      }
+      if (existing.estado === 'Cancelada' || existing.estado === 'Atendida') {
+        notify(`No se puede modificar una cita en estado ${existing.estado}.`, 'error');
+        return false;
+      }
+      const merged = { ...existing, ...data };
+      const check = validateCitaData(
+        merged,
+        state.citas,
+        state.clientes,
+        state.vehiculos,
+        id,
+        options
+      );
+      if (!check.valid) {
+        const firstErr = Object.values(check.errors)[0];
+        notify(firstErr, 'error');
+        return false;
+      }
+      dispatch({ type: 'UPDATE_CITA', payload: { id, ...check.normalized } });
+      if (merged.estado !== existing.estado) {
+        pushActividad('Cita', `Cita de ${existing.fecha} ${existing.hora} cambió a ${merged.estado}`);
+      }
+      notify('Cita actualizada correctamente.');
+      return true;
     },
-    [notify]
+    [state.citas, state.clientes, state.vehiculos, notify, pushActividad]
   );
 
   const deleteCita = useCallback(
     (id) => {
+      const existing = state.citas.find((c) => c.id === id);
+      if (existing?.odsId) {
+        notify('No se puede eliminar una cita que ya generó una Orden de Servicio.', 'error');
+        return false;
+      }
       dispatch({ type: 'DELETE_CITA', payload: id });
       notify('Cita eliminada.');
+      return true;
     },
-    [notify]
+    [state.citas, notify]
   );
 
   // ODS CRUD & WORKFLOW
   const addOds = useCallback(
     (data) => {
+      const todayIso = getTodayISO();
+      const check = validateOdsCreateData(data, state.clientes, state.vehiculos, todayIso);
+      if (!check.valid) {
+        const firstErr = Object.values(check.errors)[0];
+        notify(firstErr, 'error');
+        return null;
+      }
       const codigo = padCode('ODS', state.nextOdsNumber);
       const nueva = {
-        ...data,
+        ...check.normalized,
         id: makeId('ods'),
         codigo,
-        estado: data.estado || 'Recepción',
+        estado: 'Recepción',
         diagnostico: null,
         historial: [
           {
@@ -355,13 +434,92 @@ export function AppProvider({ children }) {
       notify(`Orden de servicio ${codigo} creada correctamente.`);
       return nueva;
     },
-    [state.nextOdsNumber, currentUser, notify, pushActividad]
+    [state.clientes, state.vehiculos, state.nextOdsNumber, currentUser, notify, pushActividad]
+  );
+
+  const atenderCitaConOds = useCallback(
+    (citaId, extraOdsData = {}) => {
+      const cita = state.citas.find((c) => c.id === citaId);
+      if (!cita) {
+        notify('Cita no encontrada.', 'error');
+        return null;
+      }
+      if (cita.odsId) {
+        notify('Esta cita ya generó una Orden de Servicio. No se permiten duplicados.', 'error');
+        return null;
+      }
+      if (cita.estado !== 'Confirmada') {
+        notify(
+          cita.estado === 'Pendiente'
+            ? 'No se puede atender una cita Pendiente directamente. Primero debe confirmarla.'
+            : `No se puede atender una cita en estado ${cita.estado}.`,
+          'error'
+        );
+        return null;
+      }
+
+      const veh = state.vehiculos.find((v) => v.id === cita.vehiculoId);
+      const todayIso = getTodayISO();
+      const odsPayload = {
+        clienteId: cita.clienteId,
+        vehiculoId: cita.vehiculoId,
+        kilometrajeIngreso: extraOdsData.kilometrajeIngreso ?? veh?.kilometraje ?? 0,
+        motivoIngreso: extraOdsData.motivoIngreso || cita.motivo,
+        observaciones: extraOdsData.observaciones ?? cita.observaciones ?? '',
+        asesorId: extraOdsData.asesorId || currentUser?.id || '',
+        tecnicoId: extraOdsData.tecnicoId || '',
+        fechaRecepcion: todayIso,
+        prioridad: extraOdsData.prioridad || 'Normal',
+        citaId: cita.id,
+      };
+
+      const checkOds = validateOdsCreateData(
+        odsPayload,
+        state.clientes,
+        state.vehiculos,
+        todayIso
+      );
+      if (!checkOds.valid) {
+        notify(Object.values(checkOds.errors)[0], 'error');
+        return null;
+      }
+
+      const codigo = padCode('ODS', state.nextOdsNumber);
+      const nuevaOds = {
+        ...checkOds.normalized,
+        id: makeId('ods'),
+        codigo,
+        estado: 'Recepción',
+        diagnostico: null,
+        historial: [
+          {
+            fecha: nowTimestamp(),
+            usuario: currentUser?.nombre || 'Sistema',
+            accion: `Recepción desde cita confirmada (${cita.fecha} ${cita.hora}) — ${codigo}`,
+          },
+        ],
+      };
+
+      dispatch({ type: 'ADD_ODS', payload: nuevaOds });
+      dispatch({
+        type: 'UPDATE_CITA',
+        payload: { id: cita.id, estado: 'Atendida', odsId: nuevaOds.id },
+      });
+      pushActividad('Cita', `Cita atendida y convertida en ${codigo}`);
+      notify(`Cita atendida correctamente. Se generó la orden ${codigo}.`);
+      return nuevaOds;
+    },
+    [state.citas, state.vehiculos, state.clientes, state.nextOdsNumber, currentUser, notify, pushActividad]
   );
 
   const updateOds = useCallback(
     (id, data, logMessage) => {
       const existing = state.ods.find((o) => o.id === id);
-      if (!existing) return;
+      if (!existing) return false;
+      if (existing.estado === 'Archivado') {
+        notify(`La orden ${existing.codigo} está Archivada y no puede modificarse.`, 'error');
+        return false;
+      }
       const historial = [...(existing.historial || [])];
       if (logMessage) {
         historial.push({
@@ -372,15 +530,33 @@ export function AppProvider({ children }) {
       }
       dispatch({ type: 'UPDATE_ODS', payload: { id, ...data, historial } });
       notify('Orden de servicio actualizada.');
+      return true;
     },
     [state.ods, currentUser, notify]
   );
 
   const changeOdsEstado = useCallback(
-    (id, nuevoEstado) => {
+    (id, nuevoEstado, options = {}) => {
       const existing = state.ods.find((o) => o.id === id);
-      if (!existing || existing.estado === nuevoEstado) return;
-      const accion = `Estado cambiado de "${existing.estado}" a "${nuevoEstado}"`;
+      if (!existing || existing.estado === nuevoEstado) return false;
+
+      const check = validateOdsTransition(
+        existing,
+        nuevoEstado,
+        state.cotizaciones,
+        currentUser,
+        options
+      );
+      if (!check.valid) {
+        if (!check.noop) notify(check.message, 'error');
+        return false;
+      }
+
+      const motivoSuffix =
+        check.isRollback && options.motivoRetroceso
+          ? ` (Retroceso autorizado: ${options.motivoRetroceso})`
+          : '';
+      const accion = `Estado cambiado de "${existing.estado}" a "${nuevoEstado}"${motivoSuffix}`;
       const historial = [
         ...(existing.historial || []),
         {
@@ -392,14 +568,19 @@ export function AppProvider({ children }) {
       dispatch({ type: 'UPDATE_ODS', payload: { id, estado: nuevoEstado, historial } });
       pushActividad('Kanban', `${existing.codigo} movida a ${nuevoEstado}`);
       notify(`${existing.codigo} actualizada a ${nuevoEstado}.`);
+      return true;
     },
-    [state.ods, currentUser, notify, pushActividad]
+    [state.ods, state.cotizaciones, currentUser, notify, pushActividad]
   );
 
   const assignOdsResponsables = useCallback(
     (id, asesorId, tecnicoId) => {
       const existing = state.ods.find((o) => o.id === id);
-      if (!existing) return;
+      if (!existing) return false;
+      if (existing.estado === 'Archivado') {
+        notify(`La orden ${existing.codigo} está Archivada y no puede modificarse.`, 'error');
+        return false;
+      }
       const asesor = state.usuarios.find((u) => u.id === asesorId);
       const tecnico = state.usuarios.find((u) => u.id === tecnicoId);
       const historial = [
@@ -413,6 +594,7 @@ export function AppProvider({ children }) {
       dispatch({ type: 'UPDATE_ODS', payload: { id, asesorId, tecnicoId, historial } });
       pushActividad('ODS', `Responsables actualizados en ${existing.codigo}`);
       notify(`Responsables actualizados en ${existing.codigo}.`);
+      return true;
     },
     [state.ods, state.usuarios, currentUser, notify, pushActividad]
   );
@@ -420,7 +602,11 @@ export function AppProvider({ children }) {
   const saveDiagnostico = useCallback(
     (odsId, diagData) => {
       const existing = state.ods.find((o) => o.id === odsId);
-      if (!existing) return;
+      if (!existing) return false;
+      if (existing.estado === 'Archivado') {
+        notify(`La orden ${existing.codigo} está Archivada y no puede modificarse.`, 'error');
+        return false;
+      }
       const historial = [
         ...(existing.historial || []),
         {
@@ -442,6 +628,7 @@ export function AppProvider({ children }) {
       });
       pushActividad('Diagnóstico', `Diagnóstico actualizado en ${existing.codigo}`);
       notify(`Diagnóstico guardado para ${existing.codigo}.`);
+      return true;
     },
     [state.ods, currentUser, notify, pushActividad]
   );
@@ -449,28 +636,57 @@ export function AppProvider({ children }) {
   // COTIZACIONES + INVENTORY RESERVATION RULES
   const addCotizacion = useCallback(
     (data) => {
+      const check = validateCotizacionData(data, state.ods, state.productos);
+      if (!check.valid) {
+        const firstErr =
+          check.errors.descuentoPorcentaje ||
+          check.errors.impuestoPorcentaje ||
+          check.errors.odsId ||
+          check.errors.items ||
+          'Revise los datos de la cotización.';
+        notify(firstErr, 'error');
+        return null;
+      }
       const codigo = padCode('COT', state.nextCotNumber);
       const nueva = {
-        ...data,
+        ...check.normalized,
         id: makeId('cot'),
         codigo,
         fecha: getTodayISO(),
-        estado: data.estado || 'Borrador',
       };
       dispatch({ type: 'ADD_COTIZACION', payload: nueva });
       pushActividad('Cotización', `Cotización ${codigo} creada`);
       notify(`Cotización ${codigo} registrada.`);
       return nueva;
     },
-    [state.nextCotNumber, notify, pushActividad]
+    [state.ods, state.productos, state.nextCotNumber, notify, pushActividad]
   );
 
   const updateCotizacion = useCallback(
     (id, data) => {
-      dispatch({ type: 'UPDATE_COTIZACION', payload: { id, ...data } });
+      const existing = state.cotizaciones.find((c) => c.id === id);
+      if (!existing) return false;
+      if (existing.estado === 'Aprobada' || existing.estado === 'Rechazada') {
+        notify(`No se puede editar una cotización en estado ${existing.estado}.`, 'error');
+        return false;
+      }
+      const merged = { ...existing, ...data };
+      const check = validateCotizacionData(merged, state.ods, state.productos);
+      if (!check.valid) {
+        const firstErr =
+          check.errors.descuentoPorcentaje ||
+          check.errors.impuestoPorcentaje ||
+          check.errors.odsId ||
+          check.errors.items ||
+          'Revise los datos de la cotización.';
+        notify(firstErr, 'error');
+        return false;
+      }
+      dispatch({ type: 'UPDATE_COTIZACION', payload: { id, ...check.normalized } });
       notify('Cotización actualizada.');
+      return true;
     },
-    [notify]
+    [state.cotizaciones, state.ods, state.productos, notify]
   );
 
   const aprobarCotizacion = useCallback(
@@ -1026,6 +1242,7 @@ export function AppProvider({ children }) {
     addCita,
     updateCita,
     deleteCita,
+    atenderCitaConOds,
     addOds,
     updateOds,
     changeOdsEstado,
