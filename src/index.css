@@ -83,7 +83,12 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-h1, h2, h3, h4, h5, p {
+h1,
+h2,
+h3,
+h4,
+h5,
+p {
   margin: 0;
 }
 
@@ -722,6 +727,7 @@ a {
 
 /* Responsive adjustments */
 @media (max-width: 768px) {
+
   .form-grid,
   .form-grid-3,
   .detail-grid {
@@ -732,4 +738,40 @@ a {
     min-width: 100%;
     max-width: 100%;
   }
+}
+
+
+.auth-layout {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.auth-video-background {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: -2;
+}
+
+.auth-video-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(5, 12, 25, 0.65);
+  z-index: -1;
+}
+
+.auth-content {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  display: flex;
+  justify-content: center;
 }

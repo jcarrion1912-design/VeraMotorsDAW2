@@ -1,51 +1,178 @@
+/* =========================================
+   VERAMOTORS - LOGIN AUTOMOTRIZ PREMIUM
+   Carbon + Dorado + Cristal
+========================================= */
+
 .login-card {
   width: 100%;
   max-width: 960px;
-  background: var(--bg-surface);
-  border-radius: 18px;
-  overflow: hidden;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.35);
   display: grid;
   grid-template-columns: 1.05fr 0.95fr;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  border-radius: 18px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.40);
+}
+
+/* =========================================
+   PANELES
+========================================= */
+
+.login-form-side,
+.login-demo-side {
+  background: rgba(30, 27, 23, 0.82);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  color: #f5f1e9 !important;
+  display: flex;
+  flex-direction: column;
 }
 
 .login-form-side {
   padding: 38px 40px;
-  display: flex;
-  flex-direction: column;
   justify-content: center;
 }
 
 .login-demo-side {
-  background: linear-gradient(160deg, #0f1e36 0%, #162b4d 100%);
-  color: #ffffff;
   padding: 38px 34px;
-  display: flex;
-  flex-direction: column;
   justify-content: space-between;
   gap: 20px;
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
 }
+
+/* =========================================
+   CORREGIR TODOS LOS TEXTOS AZULES
+========================================= */
+
+.login-form-side *,
+.login-demo-side * {
+  color: #f5f1e9;
+}
+
+.login-form-side h1,
+.login-form-side h2,
+.login-form-side h3,
+.login-form-side h4,
+.login-form-side strong,
+.login-demo-side h1,
+.login-demo-side h2,
+.login-demo-side h3,
+.login-demo-side h4,
+.login-demo-side strong {
+  color: #ffffff !important;
+}
+
+/* Título principal */
+.login-form-side h1 {
+  color: #ffffff !important;
+}
+
+/* Descripciones y textos secundarios */
+.login-form-side p,
+.login-demo-side p {
+  color: #c9c2b7 !important;
+}
+
+/* Etiquetas */
+.login-form-side label {
+  color: #eee8dd !important;
+}
+
+/* Enlaces */
+.login-form-side a {
+  color: #dfaa62 !important;
+}
+
+.login-form-side a:hover {
+  color: #f2c17f !important;
+}
+
+/* =========================================
+   CAMPOS DE TEXTO
+========================================= */
+
+.login-form-side input,
+.login-form-side select {
+  background: rgba(255, 255, 255, 0.96) !important;
+  color: #25221d !important;
+  border: 1px solid #d6d0c6;
+  border-radius: 7px;
+}
+
+.login-form-side input::placeholder {
+  color: #77716a !important;
+}
+
+.login-form-side input:focus,
+.login-form-side select:focus {
+  outline: none;
+  border-color: #c58b45;
+  box-shadow: 0 0 0 3px rgba(197, 139, 69, 0.18);
+}
+
+/* Iconos dentro de los campos */
+.login-form-side .password-toggle {
+  color: #51483d !important;
+}
+
+.login-form-side .password-toggle:hover {
+  color: #b77d38 !important;
+}
+
+/* =========================================
+   BOTÓN INICIAR SESIÓN
+========================================= */
+
+.login-form-side button[type="submit"] {
+  background: #b77d38 !important;
+  border: 1px solid #c58b45 !important;
+  color: #ffffff !important;
+  border-radius: 8px;
+  transition: all 0.25s ease;
+}
+
+.login-form-side button[type="submit"]:hover {
+  background: #956128 !important;
+  border-color: #e0ae6c !important;
+  transform: translateY(-1px);
+}
+
+/* =========================================
+   USUARIOS DE DEMOSTRACIÓN
+========================================= */
 
 .demo-user-btn {
   width: 100%;
   text-align: left;
   padding: 11px 14px;
   border-radius: 10px;
+
   background: rgba(255, 255, 255, 0.07);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.20);
+  color: #ffffff !important;
+
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  transition: all var(--transition-fast);
+
+  transition: all 0.25s ease;
+}
+
+.demo-user-btn * {
+  color: #ffffff !important;
 }
 
 .demo-user-btn:hover {
-  background: rgba(37, 99, 235, 0.32);
-  border-color: rgba(96, 165, 250, 0.55);
-  transform: translateY(-1px);
+  background: rgba(197, 139, 69, 0.20);
+  border-color: #c58b45;
+  transform: translateY(-2px);
 }
+
+/* =========================================
+   CONTRASEÑA
+========================================= */
 
 .password-wrap {
   position: relative;
@@ -58,15 +185,23 @@
   transform: translateY(-50%);
   border: none;
   background: transparent;
-  color: var(--text-muted);
   display: flex;
   align-items: center;
   padding: 4px;
+  cursor: pointer;
 }
 
-.password-toggle:hover {
-  color: var(--text-primary);
+/* =========================================
+   ICONOS Y DETALLES DORADOS
+========================================= */
+
+.login-demo-side svg {
+  color: #dfaa62;
 }
+
+/* =========================================
+   RESPONSIVE
+========================================= */
 
 @media (max-width: 820px) {
   .login-card {
@@ -76,5 +211,10 @@
   .login-form-side,
   .login-demo-side {
     padding: 28px 22px;
+  }
+
+  .login-demo-side {
+    border-left: none;
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
   }
 }
