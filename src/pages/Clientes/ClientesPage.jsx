@@ -98,7 +98,7 @@ export function ClientesPage() {
     setFormOpen(true);
   };
 
-  
+
   const handleSave = (e) => {
     e.preventDefault();
     const check = validateClienteData(form, clientes, editingId);
@@ -131,7 +131,7 @@ export function ClientesPage() {
     ? ods.filter((o) => o.clienteId === detailCliente.id)
     : [];
 
-  
+
 
   return (
     <div className="page-container">
@@ -396,6 +396,7 @@ export function ClientesPage() {
                 <label className="form-label">
                   Número de documento <span className="required">*</span>
                 </label>
+
                 <input
                   type="text"
                   className={`form-control ${errors.numeroDocumento ? 'has-error' : ''}`}
@@ -404,7 +405,11 @@ export function ClientesPage() {
                       ? '11 dígitos'
                       : form.tipoDocumento === 'DNI'
                         ? '8 dígitos numéricos'
-                        : 'Número de documento'
+                        : form.tipoDocumento === 'CE'
+                          ? '9 dígitos o formato antiguo'
+                          : form.tipoDocumento === 'Pasaporte'
+                            ? '9 dígitos o formato alfanumérico'
+                            : 'Número de documento'
                   }
                   value={form.numeroDocumento}
                   maxLength={
@@ -415,10 +420,13 @@ export function ClientesPage() {
                         : 12
                   }
                   onChange={(e) => {
-                    setForm({ ...form, numeroDocumento: e.target.value });
+                    const valor = e.target.value.toUpperCase();
+
+                    setForm({ ...form, numeroDocumento: valor });
                     setErrors((prev) => ({ ...prev, numeroDocumento: '' }));
                   }}
                 />
+
                 {errors.numeroDocumento && (
                   <span className="form-error">{errors.numeroDocumento}</span>
                 )}

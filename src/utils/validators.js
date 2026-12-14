@@ -59,14 +59,23 @@ export function validateClienteData(form, clientes = [], editingId = null) {
   } else if (tipoDocumento === 'DNI') {
     if (!/^\d{8}$/.test(docNorm)) {
       errors.numeroDocumento =
-        'El DNI debe tener exactamente 8 dígitos numéricos, sin letras ni caracteres especiales.';
+        'El DNI debe tener exactamente 8 dígitos numéricos.';
     }
   } else if (tipoDocumento === 'RUC') {
     if (!/^\d{11}$/.test(docNorm)) {
-      errors.numeroDocumento = 'El RUC debe tener exactamente 11 dígitos numéricos.';
+      errors.numeroDocumento =
+        'El RUC debe tener exactamente 11 dígitos numéricos.';
     }
-  } else if (!/^[A-Z0-9]{6,12}$/.test(docNorm)) {
-    errors.numeroDocumento = `El ${tipoDocumento} debe tener entre 6 y 12 caracteres alfanuméricos.`;
+  } else if (tipoDocumento === 'CE') {
+    if (!/^(?:\d{9}|[A-Z0-9]{6,12})$/.test(docNorm)) {
+      errors.numeroDocumento =
+        'El CE debe tener 9 dígitos o un formato antiguo de 6 a 12 caracteres alfanuméricos.';
+    }
+  } else if (tipoDocumento === 'Pasaporte') {
+    if (!/^(?:\d{9}|[A-Z]\d{8}|[A-Z0-9]{6,12})$/.test(docNorm)) {
+      errors.numeroDocumento =
+        'El pasaporte debe tener 9 dígitos, una letra seguida de 8 dígitos o entre 6 y 12 caracteres alfanuméricos.';
+    }
   }
 
   if (!errors.numeroDocumento) {
